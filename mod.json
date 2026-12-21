@@ -1,11 +1,11 @@
 {
-  "geode": "5.11.2",
-  "gd": { "win": "2.2081", "android": "2.2081" },
-  "version": "v1.5.0",
+  "geode": "6.0.0",
+  "gd": { "win": "2.2091", "android": "2.2091" },
+  "version": "v2.0.0",
   "id": "zeer866.fpsboost",
   "name": "FPS Boost",
   "developer": "Zeer866",
-  "description": "Sube el limite de FPS y optimiza el juego.",
+  "description": "Sube el limite de FPS y optimiza el juego, con Turbo Adaptativo.",
   "links": {
     "community": "https://discord.gg/v5QxgQCfM"
   },
@@ -34,6 +34,58 @@
       "name": "Modo seguro",
       "description": "Baja el limite si tu dispositivo no aguanta los FPS, para evitar lag.",
       "default": true
+    },
+    "dynamic-quality": {
+      "type": "bool",
+      "name": "Turbo Adaptativo (calidad dinamica)",
+      "description": "Detecta tirones dentro del nivel y va recortando efectos solo hasta que se estabilice. Aprende por nivel.",
+      "default": false
+    },
+    "dynamic-deco": {
+      "type": "bool",
+      "name": "Turbo Adaptativo: permitir ocultar decoracion",
+      "description": "Deja que el Turbo Adaptativo oculte la decoracion como ultimo recurso.",
+      "default": false
+    },
+    "thermal-guard": {
+      "type": "bool",
+      "name": "Guardia termica",
+      "description": "Si la bateria pasa de la temperatura limite, recorta efectos. Solo Android; en algunos telefonos no se puede leer la temperatura.",
+      "default": false
+    },
+    "thermal-limit": {
+      "type": "int",
+      "name": "Guardia termica: temperatura limite (C)",
+      "description": "Temperatura de la bateria a partir de la cual se activa.",
+      "default": 41,
+      "min": 35,
+      "max": 50
+    },
+    "thermal-fps": {
+      "type": "bool",
+      "name": "Guardia termica: bajar tambien los FPS",
+      "description": "Cuando esta caliente, baja el limite de FPS un 25%.",
+      "default": false
+    },
+    "battery-saver": {
+      "type": "bool",
+      "name": "Ahorro de bateria",
+      "description": "Con bateria baja y sin cargar, limita los FPS.",
+      "default": false
+    },
+    "battery-saver-percent": {
+      "type": "int",
+      "name": "Ahorro de bateria: porcentaje",
+      "default": 20,
+      "min": 5,
+      "max": 50
+    },
+    "battery-saver-fps": {
+      "type": "int",
+      "name": "Ahorro de bateria: FPS",
+      "default": 60,
+      "min": 30,
+      "max": 240
     },
     "auto-profile": {
       "type": "bool",
@@ -100,7 +152,7 @@
     "run-benchmark": {
       "type": "bool",
       "name": "Repetir benchmark",
-      "description": "Actívalo para volver a medir tu GPU. Se apaga solo.",
+      "description": "Activalo para volver a medir tu GPU. Se apaga solo.",
       "default": false
     }
   }

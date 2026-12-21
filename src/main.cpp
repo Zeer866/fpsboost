@@ -7,9 +7,11 @@
 #include <Geode/modify/CCMotionStreak.hpp>
 #include <Geode/modify/HardStreak.hpp>
 #include <Geode/modify/GameObject.hpp>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
 #include <string>
 #ifdef GEODE_IS_ANDROID
 #include <dlfcn.h>
@@ -24,6 +26,12 @@ static bool g_pending = false;
 static bool g_pendingPopup = false;
 static int g_wait = 0;
 
+// Turbo Adaptativo / sensores
+static int g_dyn = 0;          // nivel de recorte dinamico (0 a 4)
+static int g_levelId = 0;      // nivel actual
+static bool g_hot = false;     // telefono caliente
+static bool g_lowBat = false;  // bateria baja sin cargar
+
 // ---------- Ajustes ----------
 static bool flag(char const* k) { return Mod::get()->getSettingValue<bool>(k); }
 static bool on() { return flag("enabled"); }
@@ -34,21 +42,41 @@ static int profileTier() {
     return static_cast<int>(Mod::get()->getSavedValue<int64_t>("tier", -1));
 }
 
-static bool lowDetail() { return on() && (flag("low-detail") || profileTier() == 0); }
+// Nivel de recorte efectivo: Turbo Adaptativo + Guardia termica
+static int dynLevel() {
+    if (!on()) return 0;
+    int lvl = flag("dynamic-quality") ? g_dyn : 0;
+    if (g_hot && flag("thermal-guard") && lvl < 2) lvl = 2;
+    return lvl;
+}
+
+static bool lowDetail() {
+    return on() && (flag("low-detail") || profileTier() == 0 || dynLevel() >= 1);
+}
 static bool renderLite() {
     int t = profileTier();
-    return on() && (flag("render-lite") || (t >= 0 && t <= 1));
+    return on() && (flag("render-lite") || (t >= 0 && t <= 1) || dynLevel() >= 3);
 }
 static bool noTrails() {
     int t = profileTier();
-    return on() && (flag("no-trails") || (t >= 0 && t <= 1));
+    return on() && (flag("no-trails") || (t >= 0 && t <= 1) || dynLevel() >= 2);
 }
-static bool noGlow() { return on() && (flag("no-glow") || profileTier() == 0); }
-static bool hideDeco() { return on() && flag("hide-deco"); }
+static bool noGlow() {
+    return on() && (flag("no-glow") || profileTier() == 0 || dynLevel() >= 3);
+}
+static bool hideDeco() {
+    return on() && (flag("hide-deco") || (dynLevel() >= 4 && flag("dynamic-deco")));
+}
 static bool autoLDM() { return on() && (flag("auto-ldm") || profileTier() == 0); }
 static bool forced() { return on() && flag("force-fps"); }
+
 static double target() {
-    return static_cast<double>(Mod::get()->getSettingValue<int64_t>("fps"));
+    double t = static_cast<double>(Mod::get()->getSettingValue<int64_t>("fps"));
+    if (g_lowBat && flag("battery-saver")) {
+        t = std::min(t, static_cast<double>(Mod::get()->getSettingValue<int64_t>("battery-saver-fps")));
+    }
+    if (g_hot && flag("thermal-guard") && flag("thermal-fps")) t *= 0.75;
+    return std::max(30.0, t);
 }
 
 // ---------- FPS ----------
@@ -75,6 +103,51 @@ static void enforceFPS() {
     if (std::abs(dir->getAnimationInterval() - want) > 0.000001) {
         setFPS(target());
     }
+}
+
+// ---------- Sensores (temperatura y bateria, Android) ----------
+static int readInt(char const* path, int def) {
+    std::ifstream f(path);
+    long v = 0;
+    if (f && (f >> v)) return static_cast<int>(v);
+    return def;
+}
+
+static std::string readLine(char const* path) {
+    std::ifstream f(path);
+    std::string s;
+    if (f) std::getline(f, s);
+    return s;
+}
+
+static void pollSensors() {
+#ifdef GEODE_IS_ANDROID
+    static bool logged = false;
+    int temp = readInt("/sys/class/power_supply/battery/temp", -9999); // decimas de grado C
+    int cap = readInt("/sys/class/power_supply/battery/capacity", -1);
+    std::string status = readLine("/sys/class/power_supply/battery/status");
+    if (!logged) {
+        logged = true;
+        log::info("[FPS Boost] sensores: temp={} (decimas de C), bateria={}%, estado='{}'", temp, cap, status);
+    }
+
+    int limit = static_cast<int>(Mod::get()->getSettingValue<int64_t>("thermal-limit")) * 10;
+    bool hot = g_hot;
+    if (temp != -9999) {
+        if (!g_hot && temp >= limit) hot = true;
+        else if (g_hot && temp < limit - 20) hot = false;
+    }
+
+    bool charging = status.rfind("Charging", 0) == 0 || status.rfind("Full", 0) == 0;
+    int pct = static_cast<int>(Mod::get()->getSettingValue<int64_t>("battery-saver-percent"));
+    bool lowBat = cap >= 0 && cap <= pct && !charging;
+
+    if (hot != g_hot || lowBat != g_lowBat) {
+        g_hot = hot;
+        g_lowBat = lowBat;
+        applyFPS();
+    }
+#endif
 }
 
 // ---------- Contador ----------
@@ -156,7 +229,7 @@ static GPUInfo probeGPU() {
     g.mem = mem;
     g.ok = true;
 
-    // Benchmark pequeño
+    // Benchmark pequeno
     auto createCtx = sym<void* (*)(void const*, uint32_t, void* const*, void*, void*, int32_t*)>(h, "clCreateContext");
     auto createQ = sym<void* (*)(void*, void*, uint64_t, int32_t*)>(h, "clCreateCommandQueue");
     auto createProg = sym<void* (*)(void*, uint32_t, char const**, size_t const*, int32_t*)>(h, "clCreateProgramWithSource");
@@ -253,9 +326,9 @@ static void runDiagnostics(bool popup) {
     applyRender();
 }
 
-// ---------- Auto LDM ----------
+// ---------- Utilidades ----------
 template <class T>
-static int toInt(T const& v) {
+static int toInt(T& v) {
     if constexpr (requires { v.value(); }) {
         return static_cast<int>(v.value());
     } else {
@@ -287,9 +360,20 @@ class $modify(FPSMenuLayer, MenuLayer) {
 
 class $modify(FPSPlayLayer, PlayLayer) {
     bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+        // Turbo Adaptativo: arranca con lo que aprendio de este nivel (baja 1 punto para reevaluar)
+        g_dyn = 0;
+        if (level && on()) {
+            g_levelId = toInt(level->m_levelID);
+            if (flag("dynamic-quality")) {
+                int saved = static_cast<int>(
+                    Mod::get()->getSavedValue<int64_t>(fmt::format("lvl-{}", g_levelId), 0));
+                g_dyn = std::max(0, saved - 1);
+            }
+        }
+
         if (autoLDM() && level) {
             int thr = static_cast<int>(Mod::get()->getSettingValue<int64_t>("auto-ldm-threshold"));
-            if (thr <= 0 || level->m_objectCount.value() >= thr) {
+            if (thr <= 0 || toInt(level->m_objectCount) >= thr) {
                 level->m_lowDetailMode = true;
                 level->m_lowDetailModeToggled = true;
             }
@@ -310,6 +394,54 @@ class $modify(FPSScheduler, CCScheduler) {
             runDiagnostics(g_pendingPopup);
         }
 
+        // Sensores cada 10 s
+        static float sacc = 10.f;
+        sacc += dt;
+        if (sacc >= 10.f) {
+            sacc = 0.f;
+            if (on() && (flag("thermal-guard") || flag("battery-saver"))) pollSensors();
+        }
+
+        // Turbo Adaptativo: detecta tirones dentro de un nivel
+        static PlayLayer* lastPL = nullptr;
+        static float warm = 0.f;
+        static float dacc = 0.f;
+        static int dframes = 0;
+        static int spikes = 0;
+        static double ema = 0.0;
+        auto pl = PlayLayer::get();
+        if (pl != lastPL) {
+            lastPL = pl;
+            warm = 5.f;
+            dacc = 0.f;
+            dframes = 0;
+            spikes = 0;
+            ema = 0.0;
+            if (!pl) g_dyn = 0;
+        }
+        if (pl && on() && flag("dynamic-quality")) {
+            if (warm > 0.f) {
+                warm -= dt;
+            } else if (dt < 0.25f) {
+                if (ema <= 0.0) ema = dt;
+                if (dt > ema * 1.6 && dt > 0.012) spikes++;
+                ema = ema * 0.95 + dt * 0.05;
+                dframes++;
+                dacc += dt;
+                if (dacc >= 3.f) {
+                    double ratio = static_cast<double>(spikes) / std::max(1, dframes);
+                    if (ratio > 0.06 && g_dyn < 4) {
+                        g_dyn++;
+                        Mod::get()->setSavedValue<int64_t>(fmt::format("lvl-{}", g_levelId), g_dyn);
+                    }
+                    spikes = 0;
+                    dframes = 0;
+                    dacc = 0.f;
+                }
+            }
+        }
+
+        // Contador
         if (g_label && g_label->isVisible()) {
             auto scene = CCDirector::sharedDirector()->getRunningScene();
             if (scene && g_label->getParent() != scene) {
@@ -325,12 +457,16 @@ class $modify(FPSScheduler, CCScheduler) {
         if (cacc >= 0.5f) {
             if (g_label && g_label->isVisible()) {
                 int shown = static_cast<int>(cframes / cacc);
-                g_label->setString(fmt::format("FPS: {}", shown).c_str());
+                int lvl = dynLevel();
+                std::string extra = lvl > 0 ? fmt::format(" | Q{}", lvl) : std::string();
+                if (g_hot && flag("thermal-guard")) extra += " | HOT";
+                g_label->setString(fmt::format("FPS: {}{}", shown, extra).c_str());
             }
             cacc = 0.f;
             cframes = 0;
         }
 
+        // Modo seguro (cada 2 s)
         static float acc = 0.f;
         static int frames = 0;
         acc += dt;
@@ -398,7 +534,7 @@ class $modify(FPSHardStreak, HardStreak) {
 
 // Brillos y decoracion
 class $modify(FPSObject, GameObject) {
-    void addGlow(gd::string name) {
+    void addGlow(std::string name) {
         if (noGlow()) return;
         GameObject::addGlow(name);
     }
