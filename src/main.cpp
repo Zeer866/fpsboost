@@ -359,7 +359,7 @@ class $modify(FPSMenuLayer, MenuLayer) {
 };
 
 class $modify(FPSPlayLayer, PlayLayer) {
-    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
         // Turbo Adaptativo: arranca con lo que aprendio de este nivel (baja 1 punto para reevaluar)
         g_dyn = 0;
         if (level && on()) {
@@ -378,7 +378,7 @@ class $modify(FPSPlayLayer, PlayLayer) {
                 level->m_lowDetailModeToggled = true;
             }
         }
-        return PlayLayer::init(level, useReplay, dontCreateObjects);
+        return PlayLayer::init(level, dontCreateObjects);
     }
 };
 
