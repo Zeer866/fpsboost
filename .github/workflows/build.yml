@@ -6,7 +6,33 @@ on:
     branches: [ "main" ]
 
 jobs:
+  unpack:
+    name: Unpack zip
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack any zip in the repo root
+        run: |
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -gt 0 ]; then
+            for z in "${zips[@]}"; do
+              unzip -o "$z" -x ".github/*"
+              rm -f "$z"
+            done
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "Update from zip" || echo "Nothing to commit"
+            git push
+          else
+            echo "No zip found, nothing to unpack"
+          fi
+
   build:
+    needs: unpack
     strategy:
       fail-fast: false
       matrix:
@@ -24,12 +50,14 @@ jobs:
     runs-on: ${{ matrix.config.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
       - name: Build the mod
         uses: geode-sdk/build-geode-mod@main
         with:
           combine: true
           cli: latest
-          sdk: v5.11.2
+          sdk: v6.0.0
           target: ${{ matrix.config.target }}
 
   package:
