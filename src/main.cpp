@@ -26,23 +26,19 @@ static bool g_pending = false;
 static bool g_pendingPopup = false;
 static int g_wait = 0;
 
-// Turbo Adaptativo / sensores
-static int g_dyn = 0;          // nivel de recorte dinamico (0 a 4)
-static int g_levelId = 0;      // nivel actual
-static bool g_hot = false;     // telefono caliente
-static bool g_lowBat = false;  // bateria baja sin cargar
+static int g_dyn = 0;
+static int g_levelId = 0;
+static bool g_hot = false;
+static bool g_lowBat = false;
 
-// ---------- Ajustes ----------
 static bool flag(char const* k) { return Mod::get()->getSettingValue<bool>(k); }
 static bool on() { return flag("enabled"); }
 
-// -1 sin perfil, 0 bajo, 1 medio, 2 alto
 static int profileTier() {
     if (!on() || !flag("auto-profile")) return -1;
     return static_cast<int>(Mod::get()->getSavedValue<int64_t>("tier", -1));
 }
 
-// Nivel de recorte efectivo: Turbo Adaptativo + Guardia termica
 static int dynLevel() {
     if (!on()) return 0;
     int lvl = flag("dynamic-quality") ? g_dyn : 0;
@@ -79,7 +75,6 @@ static double target() {
     return std::max(30.0, t);
 }
 
-// ---------- FPS ----------
 static void setFPS(double fps) {
     if (fps < 30.0) fps = 30.0;
     g_current = fps;
@@ -105,7 +100,6 @@ static void enforceFPS() {
     }
 }
 
-// ---------- Sensores (temperatura y bateria, Android) ----------
 static int readInt(char const* path, int def) {
     std::ifstream f(path);
     long v = 0;
@@ -123,7 +117,7 @@ static std::string readLine(char const* path) {
 static void pollSensors() {
 #ifdef GEODE_IS_ANDROID
     static bool logged = false;
-    int temp = readInt("/sys/class/power_supply/battery/temp", -9999); // decimas de grado C
+    int temp = readInt("/sys/class/power_supply/battery/temp", -9999);
     int cap = readInt("/sys/class/power_supply/battery/capacity", -1);
     std::string status = readLine("/sys/class/power_supply/battery/status");
     if (!logged) {
@@ -150,7 +144,6 @@ static void pollSensors() {
 #endif
 }
 
-// ---------- Contador ----------
 static void updateCounter() {
     bool show = on() && flag("fps-counter");
     if (show && !g_label) {
@@ -165,7 +158,6 @@ static void updateCounter() {
     if (g_label) g_label->setVisible(show);
 }
 
-// ---------- GPU (OpenCL, solo Android) ----------
 struct GPUInfo {
     bool ok = false;
     std::string name = "?";
@@ -229,7 +221,6 @@ static GPUInfo probeGPU() {
     g.mem = mem;
     g.ok = true;
 
-    // Benchmark pequeno
     auto createCtx = sym<void* (*)(void const*, uint32_t, void* const*, void*, void*, int32_t*)>(h, "clCreateContext");
     auto createQ = sym<void* (*)(void*, void*, uint64_t, int32_t*)>(h, "clCreateCommandQueue");
     auto createProg = sym<void* (*)(void*, uint32_t, char const**, size_t const*, int32_t*)>(h, "clCreateProgramWithSource");
@@ -291,7 +282,7 @@ static GPUInfo probeGPU() {
 
 static int tierFrom(GPUInfo const& g) {
 #ifdef GEODE_IS_ANDROID
-    if (!g.ok || g.ms < 0.0) return 0; // sin OpenCL: configuracion mas conservadora
+    if (!g.ok || g.ms < 0.0) return 0;
     if (g.ms < 40.0) return 2;
     if (g.ms < 160.0) return 1;
     return 0;
@@ -326,7 +317,6 @@ static void runDiagnostics(bool popup) {
     applyRender();
 }
 
-// ---------- Utilidades ----------
 template <class T>
 static int toInt(T& v) {
     if constexpr (requires { v.value(); }) {
@@ -336,7 +326,6 @@ static int toInt(T& v) {
     }
 }
 
-// ---------- Hooks ----------
 class $modify(FPSMenuLayer, MenuLayer) {
     bool init() {
         if (!MenuLayer::init()) return false;
@@ -360,7 +349,7 @@ class $modify(FPSMenuLayer, MenuLayer) {
 
 class $modify(FPSPlayLayer, PlayLayer) {
     bool init(GJGameLevel* level, bool dontCreateObjects) {
-        // Turbo Adaptativo: arranca con lo que aprendio de este nivel (baja 1 punto para reevaluar)
+
         g_dyn = 0;
         if (level && on()) {
             g_levelId = toInt(level->m_levelID);
@@ -388,13 +377,11 @@ class $modify(FPSScheduler, CCScheduler) {
 
         enforceFPS();
 
-        // Diagnostico de GPU una vez que el menu ya cargo
         if (g_pending && ++g_wait > 90) {
             g_pending = false;
             runDiagnostics(g_pendingPopup);
         }
 
-        // Sensores cada 10 s
         static float sacc = 10.f;
         sacc += dt;
         if (sacc >= 10.f) {
@@ -402,7 +389,6 @@ class $modify(FPSScheduler, CCScheduler) {
             if (on() && (flag("thermal-guard") || flag("battery-saver"))) pollSensors();
         }
 
-        // Turbo Adaptativo: detecta tirones dentro de un nivel
         static PlayLayer* lastPL = nullptr;
         static float warm = 0.f;
         static float dacc = 0.f;
@@ -441,7 +427,6 @@ class $modify(FPSScheduler, CCScheduler) {
             }
         }
 
-        // Contador
         if (g_label && g_label->isVisible()) {
             auto scene = CCDirector::sharedDirector()->getRunningScene();
             if (scene && g_label->getParent() != scene) {
@@ -466,7 +451,6 @@ class $modify(FPSScheduler, CCScheduler) {
             cframes = 0;
         }
 
-        // Modo seguro (cada 2 s)
         static float acc = 0.f;
         static int frames = 0;
         acc += dt;
@@ -513,7 +497,6 @@ class $modify(FPSNode, CCNode) {
     }
 };
 
-// Estela del jugador
 class $modify(FPSStreak, CCMotionStreak) {
     void draw() {
         if (noTrails()) return;
@@ -521,7 +504,6 @@ class $modify(FPSStreak, CCMotionStreak) {
     }
 };
 
-// Estela de la wave
 class $modify(FPSHardStreak, HardStreak) {
     void updateStroke(float dt) {
         if (noTrails()) {
@@ -532,7 +514,6 @@ class $modify(FPSHardStreak, HardStreak) {
     }
 };
 
-// Brillos y decoracion
 class $modify(FPSObject, GameObject) {
     void addGlow(std::string name) {
         if (noGlow()) return;
